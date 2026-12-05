@@ -62,8 +62,10 @@ function announceRareFind(player,item){
 }
 // Evening wishes are shared across the festival and expire at 04:00 KST.
 const wishLanterns=new Map(),wishDaily=new Map(),WISH_DAY_MS=86400000,WISH_KST_OFFSET=9*3600000;
-function wishTimeInfo(now=Date.now()){const kst=new Date(now+WISH_KST_OFFSET),hour=kst.getUTCHours(),start=Math.floor((now+WISH_KST_OFFSET)/WISH_DAY_MS)*WISH_DAY_MS-WISH_KST_OFFSET;return {open:hour>=19,day:kst.toISOString().slice(0,10),expiresAt:start+28*3600000};}
-function wishPublic(now=Date.now()){return [...wishLanterns.values()].filter(w=>w.expiresAt>now).map(({identity,...visible})=>visible);}
+function wishTimeInfo(now=Date.now()){const kst=new Date(now+WISH_KST_OFFSET),hour=kst.getUTCHours(),start=Math.floor((now+WISH_KST_OFFSET)/WISH_DAY_MS)*WISH_DAY_MS-WISH_KST_OFFSET,eveningStart=hour<4?start-WISH_DAY_MS:start;return {open:hour>=19||hour<4,day:new Date(eveningStart+WISH_KST_OFFSET).toISOString().slice(0,10),expiresAt:eveningStart+28*3600000};}
+// Private wish text is never sent in public snapshots or broadcast events.
+function wishVisible(w){const {identity,text,...visible}=w;return w.secret===true?{...visible,secret:true}:{...visible,secret:false,text};}
+function wishPublic(now=Date.now()){return [...wishLanterns.values()].filter(w=>w.expiresAt>now).map(wishVisible);}
 function expireWishLanterns(now=Date.now()){let changed=false;for(const [id,w] of wishLanterns)if(w.expiresAt<=now){wishLanterns.delete(id);broadcast({type:'wish-remove',id});changed=true;}const today=wishTimeInfo(now).day;for(const [identity,day] of wishDaily)if(day!==today){wishDaily.delete(identity);changed=true;}if(changed)scheduleSave();}
 setInterval(()=>{if(restored)expireWishLanterns()},15000).unref();
 // Server-owned communal snowballs and snowmen. Sizes are world-space radii.
@@ -2397,14 +2399,20 @@ const server=http.createServer(async(req,res)=>{
         }
         return json(res,400,{error:'지원하지 않는 상호작용 명령입니다.'});
       }
+      if(url.pathname==='/api/wish-lantern-read'){
+       if(!p.badgeIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션으로 입장해 주세요.'});
+       const w=wishLanterns.get(String(d.wishId||''));if(!w||w.expiresAt<=Date.now())return json(res,404,{error:'소원등이 사라졌어요.'});
+       const owner=w.identity===p.badgeIdentity,secret=w.secret===true;
+       return json(res,200,{ok:true,name:w.name,secret,owner,text:secret&&!owner?null:w.text});
+      }
       if(url.pathname==='/api/wish-lantern'){
        if(!p.badgeIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션으로 입장해 주세요.'});
        if(p.tentRoomId)return json(res,409,{error:'텐트 밖에서 소원등을 올려주세요.'});
-       const now=Date.now(),time=wishTimeInfo(now);if(!time.open)return json(res,409,{error:'소원등은 저녁 7시부터 자정 전까지 올릴 수 있어요.'});
+       const now=Date.now(),time=wishTimeInfo(now);if(!time.open)return json(res,409,{error:'소원등은 저녁 7시부터 다음 날 새벽 4시 전까지 올릴 수 있어요.'});
        const text=String(d.text||'').replace(/[\x00-\x1f\x7f]/g,' ').trim();if(!text||text.length>160)return json(res,400,{error:'소원을 1~160자로 적어주세요.'});
        if(wishDaily.get(p.badgeIdentity)===time.day)return json(res,409,{error:'오늘은 이미 소원등을 올렸어요.'});
-       const w={id:crypto.randomUUID(),identity:p.badgeIdentity,name:clean(p.name,18),text,x:(p.x-600)*.058,z:(p.y-500)*.058+8,createdAt:now,expiresAt:time.expiresAt};
-       wishDaily.set(p.badgeIdentity,time.day);wishLanterns.set(w.id,w);const {identity,...visible}=w;broadcast({type:'wish-lantern',lantern:visible});scheduleSave();return json(res,200,{ok:true,lantern:visible});
+       const w={id:crypto.randomUUID(),identity:p.badgeIdentity,name:clean(p.name,18),text,secret:d.secret===true,x:(p.x-600)*.058,z:(p.y-500)*.058+8,createdAt:now,expiresAt:time.expiresAt};
+       wishDaily.set(p.badgeIdentity,time.day);wishLanterns.set(w.id,w);const visible=wishVisible(w);broadcast({type:'wish-lantern',lantern:visible});scheduleSave();return json(res,200,{ok:true,lantern:visible});
       }
       if(url.pathname==='/api/snow-throw'){
        if(!playerSessions.get(id)||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션에서만 던질 수 있어요.'});
