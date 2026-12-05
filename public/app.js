@@ -1591,6 +1591,7 @@ function activeBirthdayEvent(){
  const now=Date.now()+(Number.isFinite(state.serverDelta)?state.serverDelta:0);
  return birthdayCalendar.events.find(e=>Number.isFinite(Date.parse(e.start))&&now>=Date.parse(e.start)&&now<Date.parse(e.end))||null;
 }
+function activeBirthdayReaction(){const now=Date.now()+(Number.isFinite(state.serverDelta)?state.serverDelta:0);if(now>=Date.parse('2026-12-05T00:00:00+09:00')&&now<Date.parse('2026-12-07T00:00:00+09:00'))return {name:'민이야'};return activeBirthdayEvent();}
 const sustainedReactions=new Set(['peace','jump','run','headbang','buriburi','groove','dougie','windmill','skanking','airguitar','headspin','cheer','smoke','bubblegun','freestyle','beatking','powerking','moleking','fishking','mineking','battleking','dartking','snowroll','marshmallow','putyourhandsup','nightfirework','heartbow','drum','electricguitar','bassguitar','vocal']);
 // One shared bottom tab group: reactions / dances / chat.
 // Chat stays inside the dock instead of floating over the 3D world.
@@ -1635,7 +1636,7 @@ function react(a,glowColor=null){
  if(a==='fishking'&&!state.me.fishKing)return toast('전날 낚시왕 1등만 사용할 수 있습니다.');
  if(a==='mineking'&&!state.me.mineKing)return toast('전날 광물왕 1등만 사용할 수 있습니다.');
  if(a==='battleking'&&!state.me.battleKing)return toast('최고 단계를 클리어한 전투왕만 사용할 수 있습니다.');
- if(a==='birthday'&&!activeBirthdayEvent())return toast('생일축하 리액션은 이벤트 당일에만 사용할 수 있어요.');
+ if(a==='birthday'&&!activeBirthdayReaction())return toast('생일축하 리액션은 이벤트 당일에만 사용할 수 있어요.');
  if(a==='nightfirework'&&!nightFireworkAvailable())return toast('폭죽놀이는 새벽 1시부터 4시까지만 사용할 수 있어요.');
  if(a==='marshmallow'&&!campfireReactionAvailable())return toast('모닥불이 켜진 시간(20:00~03:00)에 화덕 가까이에서 사용할 수 있어요.');
  if(currentDuo())return toast('상호작용을 종료한 후 다른 동작을 사용해 주세요.');
@@ -1762,7 +1763,7 @@ birthdayButton.dataset.action='birthday';birthdayButton.style.display='none';
 birthdayButton.innerHTML='🎂 <span>생일축하해</span>';
 birthdayButton.onclick=()=>react('birthday');$('reactionActions').append(birthdayButton);
 function syncBirthdayEvent(){
- const event=activeBirthdayEvent();
+ const event=activeBirthdayReaction();
  birthdayButton.style.display=event?'':'none';
  if(event)birthdayButton.querySelector('span').textContent='민이야 생일축하해';
  if(!event&&state.me&&state.action==='birthday'){
@@ -7941,7 +7942,7 @@ function placeHandIK(P,side,handTarget,smooth=.48){
 // Smooth motion blending for the upgraded chibi rig. All poses share the same joints.
 // Birthday effects are created lazily so non-participants have zero extra meshes.
 function createBirthdayVfx(avatar){
- const root=avatar.root,parts=avatar.parts,event=activeBirthdayEvent();if(!event)return;
+ const root=avatar.root,parts=avatar.parts,event=activeBirthdayReaction();if(!event)return;
  const group=new THREE.Group();root.add(group);parts.birthdayVfx=group;
  const titleCanvas=document.createElement('canvas');titleCanvas.width=1536;titleCanvas.height=420;
  const c=titleCanvas.getContext('2d'),chars=Array.from('민이야 생일축하해');
@@ -8033,7 +8034,7 @@ function animateAvatar(a,p,t){
  const q=(p.id===state.id&&state.me)?state.me:p,wp=toWorld(q),P=a.parts;
  const duoContext=duoPose(q.id),surfPose=crowdSurfScene&&slamNow()<crowdSurfScene.startAt+crowdSurfScene.duration?surfPoseAt(crowdSurfScene,q.id):null;
  const act=surfPose?.action||duoContext?.action||(q.action||'idle'),basePose=surfPose||duoContext?'stand':(q.pose||((act==='sit'||act==='lie')?act:'stand'));
- updateBirthdayVfx(a,act==='birthday'&&!!activeBirthdayEvent(),t);
+ updateBirthdayVfx(a,act==='birthday'&&!!activeBirthdayReaction(),t);
  const surfEvent=crowdSurfScene&&slamNow()<crowdSurfScene.startAt+crowdSurfScene.duration?crowdSurfScene:null;
  const surfView=surfPose;
  const shoulderSynced=act==='shoulder-headbang'&&shoulderSequence?.participants.includes(q.id)&&slamNow()<=shoulderSequence.until;

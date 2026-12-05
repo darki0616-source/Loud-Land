@@ -12,6 +12,7 @@ const PUBLIC = path.join(__dirname, 'public');
 let birthdayCalendar={events:[]};
 try{birthdayCalendar=JSON.parse(fs.readFileSync(path.join(PUBLIC,'assets/events/birthday.json'),'utf8'));}catch(error){console.warn('Birthday calendar unavailable:',error.message);}
 function birthdayActive(now=Date.now()){
+ if(now>=Date.parse('2026-12-05T00:00:00+09:00')&&now<Date.parse('2026-12-07T00:00:00+09:00'))return true;
  return (Array.isArray(birthdayCalendar.events)?birthdayCalendar.events:[]).some(e=>{
   const start=Date.parse(e.start),end=Date.parse(e.end);
   return Number.isFinite(start)&&Number.isFinite(end)&&now>=start&&now<end;
