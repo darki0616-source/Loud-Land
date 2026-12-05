@@ -1764,7 +1764,7 @@ birthdayButton.onclick=()=>react('birthday');$('reactionActions').append(birthda
 function syncBirthdayEvent(){
  const event=activeBirthdayEvent();
  birthdayButton.style.display=event?'':'none';
- if(event)birthdayButton.querySelector('span').textContent=`${event.name} 생일축하해`;
+ if(event)birthdayButton.querySelector('span').textContent='민이야 생일축하해';
  if(!event&&state.me&&state.action==='birthday'){
   state.action='idle';state.me.action='idle';state.actionUntil=0;updateActionButtons();sendMove();
  }
@@ -7944,7 +7944,7 @@ function createBirthdayVfx(avatar){
  const root=avatar.root,parts=avatar.parts,event=activeBirthdayEvent();if(!event)return;
  const group=new THREE.Group();root.add(group);parts.birthdayVfx=group;
  const titleCanvas=document.createElement('canvas');titleCanvas.width=1536;titleCanvas.height=420;
- const c=titleCanvas.getContext('2d'),chars=Array.from(`${event.name} 생일축하해`);
+ const c=titleCanvas.getContext('2d'),chars=Array.from('민이야 생일축하해');
  c.textAlign='center';c.textBaseline='middle';c.font='900 116px system-ui, sans-serif';
  const step=Math.min(113,1330/Math.max(1,chars.length)),start=768-step*(chars.length-1)/2;
  for(let i=0;i<chars.length;i++){
