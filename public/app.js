@@ -1591,7 +1591,7 @@ function activeBirthdayEvent(){
  const now=Date.now()+(Number.isFinite(state.serverDelta)?state.serverDelta:0);
  return birthdayCalendar.events.find(e=>Number.isFinite(Date.parse(e.start))&&now>=Date.parse(e.start)&&now<Date.parse(e.end))||null;
 }
-function activeBirthdayReaction(){const now=Date.now()+(Number.isFinite(state.serverDelta)?state.serverDelta:0);if(now>=Date.parse('2026-12-05T00:00:00+09:00')&&now<Date.parse('2026-12-07T00:00:00+09:00'))return {name:'민이야'};return activeBirthdayEvent();}
+function activeBirthdayReaction(){const now=Date.now()+(Number.isFinite(state.serverDelta)?state.serverDelta:0);if(now>=Date.parse('2026-12-05T00:00:00+09:00')&&now<Date.parse('2026-12-07T00:00:00+09:00'))return {name:'경훈아'};return activeBirthdayEvent();}
 const sustainedReactions=new Set(['peace','jump','run','headbang','buriburi','groove','dougie','windmill','skanking','airguitar','headspin','cheer','smoke','bubblegun','freestyle','beatking','powerking','moleking','fishking','mineking','battleking','dartking','snowroll','marshmallow','putyourhandsup','nightfirework','heartbow','drum','electricguitar','bassguitar','vocal']);
 // One shared bottom tab group: reactions / dances / chat.
 // Chat stays inside the dock instead of floating over the 3D world.
@@ -1765,7 +1765,7 @@ birthdayButton.onclick=()=>react('birthday');$('reactionActions').append(birthda
 function syncBirthdayEvent(){
  const event=activeBirthdayReaction();
  birthdayButton.style.display=event?'':'none';
- if(event)birthdayButton.querySelector('span').textContent='민이야 생일축하해';
+ if(event)birthdayButton.querySelector('span').textContent='경훈아 생일축하해';
  if(!event&&state.me&&state.action==='birthday'){
   state.action='idle';state.me.action='idle';state.actionUntil=0;updateActionButtons();sendMove();
  }
@@ -7945,7 +7945,7 @@ function createBirthdayVfx(avatar){
  const root=avatar.root,parts=avatar.parts,event=activeBirthdayReaction();if(!event)return;
  const group=new THREE.Group();root.add(group);parts.birthdayVfx=group;
  const titleCanvas=document.createElement('canvas');titleCanvas.width=1536;titleCanvas.height=420;
- const c=titleCanvas.getContext('2d'),chars=Array.from('민이야 생일축하해');
+ const c=titleCanvas.getContext('2d'),chars=Array.from('경훈아 생일축하해');
  c.textAlign='center';c.textBaseline='middle';c.font='900 116px system-ui, sans-serif';
  const step=Math.min(113,1330/Math.max(1,chars.length)),start=768-step*(chars.length-1)/2;
  for(let i=0;i<chars.length;i++){
