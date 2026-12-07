@@ -107,7 +107,7 @@ function trackRef(t){return t&&{id:t.id,title:t.title,addedBy:t.addedBy,isLive:t
 // Advancing to the next queued track is an immediate action available to any visitor.
 const SKIP_VOTE_MS=20000; // Voting lasts up to 20s; no cooldown between votes.
 let skipVote=null, skipVoteCooldownUntil=0,skipVoteTimer=null;
-function publicSkipVote(){if(!skipVote)return null;return {id:skipVote.id,proposer:skipVote.proposer,kind:skipVote.kind||'skip',target:skipVote.target||null,endAt:skipVote.endAt,yes:[...skipVote.yes].length,no:[...skipVote.no].length,required:Math.floor(skipVote.eligible.size/2)+1,eligible:[...skipVote.eligible],voted:[...new Set([...skipVote.yes,...skipVote.no])]}}
+function publicSkipVote(){if(!skipVote)return null;return {id:skipVote.id,proposer:skipVote.proposer,kind:skipVote.kind||'skip',target:skipVote.target||null,endAt:skipVote.endAt,yes:[...skipVote.yes].length,no:[...skipVote.no].length,required:Math.floor(skipVote.eligible.size/2)+1,eligible:[...players.values()].filter(p=>skipVote.eligible.has(presenceKey(p))).map(p=>p.id),voted:[...players.values()].filter(p=>skipVote.yes.has(presenceKey(p))||skipVote.no.has(presenceKey(p))).map(p=>p.id)}}
 function broadcastSkipVote(){broadcast({type:'skip-vote',vote:publicSkipVote(),cooldownUntil:skipVoteCooldownUntil,serverNow:Date.now()})}
 function finishSkipVote(passed,reason){if(!skipVote)return;const old=skipVote;skipVote=null;clearTimeout(skipVoteTimer);skipVoteTimer=null;
  broadcast({type:'skip-vote-result',passed,reason,proposer:old.proposer,yes:old.yes.size,no:old.no.size,required:Math.floor(old.eligible.size/2)+1});
@@ -124,7 +124,7 @@ function checkSkipVote(){if(!skipVote)return;const required=Math.floor(skipVote.
  if(skipVote.yes.size>=required)return finishSkipVote(true,'majority');
  if(skipVote.no.size>=required||skipVote.yes.size+(skipVote.eligible.size-skipVote.yes.size-skipVote.no.size)<required)return finishSkipVote(false,'rejected');
  if(Date.now()>=skipVote.endAt)return finishSkipVote(false,'timeout');broadcastSkipVote();}
-function voterLeaves(id){if(!skipVote||!skipVote.eligible.has(id))return;skipVote.eligible.delete(id);skipVote.yes.delete(id);skipVote.no.delete(id);if(skipVote.eligible.size===0)finishSkipVote(false,'no-voters');else checkSkipVote()}
+function voterLeaves(id){if(!skipVote)return;const active=presenceGroups();for(const key of skipVote.eligible)if(!active.has(key)){skipVote.eligible.delete(key);skipVote.yes.delete(key);skipVote.no.delete(key)}if(skipVote.eligible.size===0)finishSkipVote(false,'no-voters');else checkSkipVote()}
 
 const DATA_DIR=process.env.DATA_DIR||path.join(__dirname,'data');
 const STATE_PATH=path.join(DATA_DIR,'festival-state.json');
@@ -1457,13 +1457,19 @@ function endDuo(duo){if(!duo||!activeDuos.has(duo.id))return;activeDuos.delete(d
 function clearDuosFor(id){for(const duo of [...activeDuos.values()])if(duo.a===id||duo.b===id)endDuo(duo);for(const [inviteId,invite] of duoInvites)if(invite.from===id||invite.to===id){duoInvites.delete(inviteId);broadcast({type:'duo-invite-ended',id:inviteId,to:invite.to})}}
 function duoDistance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
 setInterval(()=>{const now=Date.now();for(const duo of [...activeDuos.values()])if(duo.endAt<=now)endDuo(duo);for(const [key,invite] of duoInvites)if(invite.expiresAt<=now){duoInvites.delete(key);broadcast({type:'duo-invite-ended',id:key,to:invite.to})}},700).unref();
-const onlinePeople=()=>[...players.values()].map(p=>({id:p.id,name:p.name,listenerOnly:!!p.listenerOnly}));
-const broadcastOnlinePeople=()=>broadcast({type:'online-people',people:onlinePeople(),count:players.size});
-const snapshot=(viewerId=null)=>({type:'snapshot',seoulWeather,wishLanterns:wishPublic(),snowObjects:[...snowObjects.values()],tents:allPlacedTents(),announcements:publicNoticeState(),interactions:[...activeDuos.values()].filter(x=>x.endAt>Date.now()),players:[...players.values()].filter(p=>!p.listenerOnly),onlinePeople:onlinePeople(),chatRoomId:players.get(viewerId)?.tentRoomId||null,chat:chatForRoom(players.get(viewerId)?.tentRoomId||null),...musicState(),skipVote:publicSkipVote(),skipVoteCooldownUntil,slam:publicSlam(),slamCooldownUntil,rockPlay:publicRock(),crowdSurf:activeSurfRide&&activeSurfRide.startAt+activeSurfRide.duration>Date.now()?activeSurfRide:null,rockCooldowns:{...rockCooldowns},rockRunningUntil,rhythm:publicRhythmState(),power:publicPowerState(),mole:publicMoleState(),fieldCoins:fieldCoinPublic(),count:players.size});
+// Desktop identity is private, and never used for points, auto-activities, or games.
+function desktopAppearance(identity){const r=recoveryRecords.get(identity),live=[...players.values()].find(p=>!p.listenerOnly&&p.badgeIdentity===identity);return {...(r?.profile||{}),...(live||{}),equipped:{...(shopStats.get(identity)?.equipped||{})},cosmetics:decorationAppearance(identity),weaponTier:craftAccounts.get(identity)?.equippedWeapon||null,weaponVisible:craftAccounts.get(identity)?.weaponVisible===true,battleStage:battleAccounts.get(identity)?.highest||0,characterLevel:questLevel(questAccounts.get(identity)?.xp||0),characterPower:characterCombatPower(identity)};}
+function presenceKey(p){const identity=p.desktopIdentity||p.badgeIdentity;return identity?'account:'+identity:'session:'+p.id;}
+function presenceGroups(){const groups=new Map();for(const p of players.values()){const key=presenceKey(p);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}return groups;}
+const desktopDances=new Set(['idle','auto','headbang','buriburi','groove','dougie','windmill','skanking','airguitar','headspin','freestyle','jump','clap','wave','sit','lie']);
+const onlinePeople=()=>[...presenceGroups().values()].map(group=>{const p=group.find(x=>!x.listenerOnly)||group[0],desktop=group.filter(x=>x.desktopIdentity).sort((a,b)=>(b.desktopDanceAt||0)-(a.desktopDanceAt||0))[0];const original=desktop?desktopAppearance(desktop.desktopIdentity):!p.listenerOnly?{...p}:null;const action=desktop?.desktopDance;return {id:p.id,name:p.name,listenerOnly:!!p.listenerOnly,...(desktop?{desktop:true}:{}),...(original?{profile:original}:{}),...(action?{desktopDance:action,desktopBeatAt:desktop.desktopDanceAt,desktopBpm:desktop.headbangBpm||120}:{}),aliases:group.map(x=>x.id)}});
+const onlineCount=()=>presenceGroups().size;
+const broadcastOnlinePeople=()=>broadcast({type:'online-people',people:onlinePeople(),count:onlineCount()});
+const snapshot=(viewerId=null)=>({type:'snapshot',seoulWeather,wishLanterns:wishPublic(),snowObjects:[...snowObjects.values()],tents:allPlacedTents(),announcements:publicNoticeState(),interactions:[...activeDuos.values()].filter(x=>x.endAt>Date.now()),players:[...players.values()].filter(p=>!p.listenerOnly),onlinePeople:onlinePeople(),chatRoomId:players.get(viewerId)?.tentRoomId||null,chat:chatForRoom(players.get(viewerId)?.tentRoomId||null),...musicState(),skipVote:publicSkipVote(),skipVoteCooldownUntil,slam:publicSlam(),slamCooldownUntil,rockPlay:publicRock(),crowdSurf:activeSurfRide&&activeSurfRide.startAt+activeSurfRide.duration>Date.now()?activeSurfRide:null,rockCooldowns:{...rockCooldowns},rockRunningUntil,rhythm:publicRhythmState(),power:publicPowerState(),mole:publicMoleState(),fieldCoins:fieldCoinPublic(),count:onlineCount()});
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,Number(n)||0));
 const SERVER_X_MIN=20,SERVER_X_MAX=1380,SERVER_Y_MIN=60,SERVER_Y_MAX=1550;
 function autoMiningConnectionGrace(p,id,now){const a=miningStats.get(p.badgeIdentity)?.active;if(!a?.auto||a.playerId!==id)return false;return clients.has(id)||now-(a.disconnectedAt||p.seen)<180000;}
-function cleanup(){const now=Date.now();for(const [id,p] of players)if(now-p.seen>180000&&!autoMiningConnectionGrace(p,id,now)&&!(()=>{const a=fishingStats.get(p.badgeIdentity)?.auto;return a?.playerId===id&&(clients.has(id)||(a.disconnectedAt&&now-a.disconnectedAt<90000));})()){settleBadge(p,Math.min(now,p.seen+45000));settleBadge(p);clearDuosFor(id);clearMiningPlayer(p);finishSnow(id);players.delete(id);forgetSession(id);voterLeaves(id);if(activeSlam?.participants.delete(id))slamUpdate();rockMemberLeaves(id);pauseForEmpty();const r=clients.get(id);if(r){r.end();clients.delete(id)}broadcast({type:'leave',id,count:players.size});broadcastOnlinePeople();sendTentUpdate()}}
+function cleanup(){const now=Date.now();for(const [id,p] of players)if(now-p.seen>180000&&!autoMiningConnectionGrace(p,id,now)&&!(()=>{const a=fishingStats.get(p.badgeIdentity)?.auto;return a?.playerId===id&&(clients.has(id)||(a.disconnectedAt&&now-a.disconnectedAt<90000));})()){settleBadge(p,Math.min(now,p.seen+45000));settleBadge(p);clearDuosFor(id);clearMiningPlayer(p);finishSnow(id);players.delete(id);forgetSession(id);voterLeaves(id);if(activeSlam?.participants.delete(id))slamUpdate();rockMemberLeaves(id);pauseForEmpty();const r=clients.get(id);if(r){r.end();clients.delete(id)}broadcast({type:'leave',id,count:onlineCount()});broadcastOnlinePeople();sendTentUpdate()}}
 setInterval(cleanup,7000).unref();
 // Check connected, fresh players even while standing still; each coin has one winner.
 setInterval(()=>{
@@ -1792,6 +1798,17 @@ const server=http.createServer(async(req,res)=>{
       }
       if(url.pathname==='/api/join'){
         const listenerOnly=d.listenerOnly===true;
+        let desktopIdentity=null,desktopProfile=null;
+        if(d.desktopRecoveryCode!==undefined){
+          if(!listenerOnly)return json(res,400,{error:'데스크톱은 음악 전용 접속만 지원합니다.'});
+          const ip=req.socket.remoteAddress||'unknown',now=Date.now(),old=recoveryAttempts.get(ip),attempt=old&&now-old.start<60000?old:{start:now,count:0};
+          attempt.count++;recoveryAttempts.set(ip,attempt);if(recoveryAttempts.size>5000)for(const [key,v] of recoveryAttempts)if(now-v.start>=60000)recoveryAttempts.delete(key);
+          if(attempt.count>30)return json(res,429,{error:'시도가 너무 많아요. 잠시 후 다시 시도해 주세요.'});
+          const code=String(d.desktopRecoveryCode||'').trim();if(!/^OS-[A-Za-z0-9_-]{32}$/.test(code))return json(res,400,{error:'복구 코드 형식을 확인해 주세요.'});
+          desktopIdentity=recoveryIndex.get(recoveryHash(code));const record=desktopIdentity&&recoveryRecords.get(desktopIdentity);
+          if(!record?.profile?.name)return json(res,400,{error:'저장된 캐릭터를 찾을 수 없어요.'});
+          desktopProfile=desktopAppearance(desktopIdentity);Object.assign(d,record.profile);
+        }
         const sessionKey=typeof d.sessionKey==='string'&&/^[a-zA-Z0-9_-]{20,100}$/.test(d.sessionKey)?d.sessionKey:null;
         const badgeIdentity=!listenerOnly&&typeof d.badgeIdentity==='string'&&/^[a-zA-Z0-9_-]{20,100}$/.test(d.badgeIdentity)?d.badgeIdentity:null;
         const pageId=typeof d.pageId==='string'&&/^[a-zA-Z0-9_-]{20,100}$/.test(d.pageId)?d.pageId:null;
@@ -1800,21 +1817,22 @@ const server=http.createServer(async(req,res)=>{
           const existingId=sessionPlayers.get(sessionKey);
           const existing=players.get(existingId);
           if(existing){
+            if((existing.desktopIdentity||null)!==desktopIdentity)return json(res,409,{error:'다른 계정입니다. 연결을 종료하고 다시 접속해 주세요.'});
             maybeRotateRhythmDay();
             existing.seen=Date.now();
             syncPlayerRhythmKing(existing);syncPlayerPowerKing(existing);syncPlayerMoleKing(existing);rotateDartDay();existing.dartKing=isDartKing(existing);syncPlayerFishKing(existing);rotateMineKingDay();syncPlayerMineKing(existing);syncDecoration(existing);setShopAppearance(existing);existing.pet=petPublic(petStats.get(existing.badgeIdentity)?.pet,petStats.get(existing.badgeIdentity),existing.badgeIdentity);
             if(pageId)pageOwners.set(existingId,pageId);
-            return json(res,200,{id:existingId,reused:true,...snapshot(existingId)});
+            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:4}:{}),...snapshot(existingId)});
           }
           if(existingId)sessionPlayers.delete(sessionKey);
         }
         maybeRotateRhythmDay();
         const id=crypto.randomUUID(),p={id,listenerOnly,badgeSince:Date.now(),badgeTier:'bronze',badgeSeconds:0,name:clean(d.name,18)||'ROCKER',flagText:cleanFlag(d.flagText),flagImage:d.flagImage?storeFlagImage(d.flagImage)||'':'',color:colors.includes(d.color)?d.color:colors[0],...apparel(d),gender:d.gender==='female'?'female':'male',x:clamp(190+Math.random()*880,SERVER_X_MIN,SERVER_X_MAX),y:clamp(390+Math.random()*420,SERVER_Y_MIN,SERVER_Y_MAX),facing:0,action:'idle',pose:'stand',glowColor:'lime',glowEnabled:false,headbangBpm:120,headbangBeatAt:Date.now(),seen:Date.now(),rhythmKing:false,powerKing:false,moleKing:false};
-        Object.defineProperty(p,'badgeIdentity',{value:badgeIdentity,writable:true,enumerable:false});if(badgeIdentity){combatNames.set(badgeIdentity,p.name);scheduleSave();}updateBadge(p);syncPlayerRhythmKing(p);syncPlayerPowerKing(p);syncPlayerMoleKing(p);rotateDartDay();p.dartKing=isDartKing(p);rotateFishKingDay();syncPlayerFishKing(p);rotateMineKingDay();syncPlayerMineKing(p);syncDecoration(p);setShopAppearance(p);p.pet=petPublic(petStats.get(p.badgeIdentity)?.pet,petStats.get(p.badgeIdentity),p.badgeIdentity);players.set(id,p);
+        if(desktopIdentity)Object.defineProperty(p,'desktopIdentity',{value:desktopIdentity,enumerable:false});Object.defineProperty(p,'badgeIdentity',{value:badgeIdentity,writable:true,enumerable:false});if(badgeIdentity){combatNames.set(badgeIdentity,p.name);scheduleSave();}updateBadge(p);syncPlayerRhythmKing(p);syncPlayerPowerKing(p);syncPlayerMoleKing(p);rotateDartDay();p.dartKing=isDartKing(p);rotateFishKingDay();syncPlayerFishKing(p);rotateMineKingDay();syncPlayerMineKing(p);syncDecoration(p);setShopAppearance(p);p.pet=petPublic(petStats.get(p.badgeIdentity)?.pet,petStats.get(p.badgeIdentity),p.badgeIdentity);players.set(id,p);
         if(sessionKey){sessionPlayers.set(sessionKey,id);playerSessions.set(id,sessionKey)}
         resumeAutoForPlayer(p,sessionKey);
         if(pageId)pageOwners.set(id,pageId);
-        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:players.size}:{type:'join',player:p,count:players.size});broadcastOnlinePeople();return json(res,200,{id,reused:false,...snapshot(id)});
+        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:4}:{}),...snapshot(id)});
       }
       const id=clean(d.id,80),p=players.get(id);if(!p)return json(res,401,{error:'Session expired. Please rejoin.'});p.seen=Date.now();
       if(url.pathname==='/api/combat-ranking'){if(!p.badgeIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션에서 이용해 주세요.'});const ids=new Set([...questAccounts.keys(),...craftAccounts.keys(),...combatNames.keys()]);for(const person of players.values())if(person.badgeIdentity){ids.add(person.badgeIdentity);combatNames.set(person.badgeIdentity,person.name);}const rows=[...ids].map(identity=>({name:combatNames.get(identity)||recoveryRecords.get(identity)?.profile?.name||'이름 미등록',power:characterCombatPower(identity),level:questLevel(questAccounts.get(identity)?.xp||0)})).sort((a,b)=>b.power-a.power||b.level-a.level||a.name.localeCompare(b.name,'ko-KR')).slice(0,50).map((row,i)=>({...row,rank:i+1}));return json(res,200,{ok:true,rows});}
@@ -2152,6 +2170,15 @@ const server=http.createServer(async(req,res)=>{
         return json(res,200,{ok:true,...petView(p)});
       }
       if(url.pathname==='/api/heartbeat'){return json(res,200,{ok:true})}
+      if(url.pathname==='/api/desktop-sync'){
+       if(!p.desktopIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'데스크톱 계정 인증 필요'});
+       return json(res,200,{ok:true,desktopVersion:4,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
+      }
+      if(url.pathname==='/api/desktop-dance'){
+       if(!p.desktopIdentity||!playerSessions.get(id)||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 데스크톱 계정에서만 춤을 변경할 수 있어요.'});
+       if(!desktopDances.has(d.action))return json(res,400,{error:'지원하지 않는 춤입니다.'});
+       p.desktopDance=d.action;p.desktopDanceAt=Date.now();p.headbangBpm=Math.max(40,Math.min(240,Number(d.bpm)||120));broadcastOnlinePeople();return json(res,200,{ok:true,people:onlinePeople(),serverNow:Date.now()});
+      }
       if(p.listenerOnly&&!['/api/chat','/api/leave','/api/music'].includes(url.pathname))return json(res,403,{error:'음악 채팅방에서는 사용할 수 없는 기능입니다.'});
       if(url.pathname==='/api/tent'){
         // Public player IDs are visible in snapshots. A private per-tab key is
@@ -2618,8 +2645,8 @@ const server=http.createServer(async(req,res)=>{
             const item=list[index];if(item.id!==d.videoId)return json(res,409,{error:'곡 목록이 변경됐습니다. 다시 선택해 주세요.'});
             target={id:item.id,title:item.title,source,index};
           }
-          const eligible=new Set(players.keys());
-          skipVote={id:crypto.randomUUID(),proposer:p.name,kind:target?'select':'skip',target,eligible,yes:new Set([id]),no:new Set(),endAt:Date.now()+SKIP_VOTE_MS,trackToken:music.token};
+          const eligible=new Set(presenceGroups().keys());
+          skipVote={id:crypto.randomUUID(),proposer:p.name,kind:target?'select':'skip',target,eligible,yes:new Set([presenceKey(p)]),no:new Set(),endAt:Date.now()+SKIP_VOTE_MS,trackToken:music.token};
           skipVoteCooldownUntil=0;
           broadcastSkipVote();
           skipVoteTimer=setTimeout(()=>{if(skipVote)finishSkipVote(false,'timeout')},SKIP_VOTE_MS);
@@ -2627,10 +2654,10 @@ const server=http.createServer(async(req,res)=>{
         }
         else if(d.command==='vote-cast'){
           if(!skipVote||d.voteId!==skipVote.id||Date.now()>=skipVote.endAt)return json(res,409,{error:'진행 중인 투표가 아닙니다.'});
-          if(!skipVote.eligible.has(id))return json(res,403,{error:'투표 시작 후 입장한 분은 다음 투표부터 참여할 수 있습니다.'});
-          if(skipVote.yes.has(id)||skipVote.no.has(id))return json(res,409,{error:'이미 투표했습니다.'});
+          if(!skipVote.eligible.has(presenceKey(p)))return json(res,403,{error:'투표 시작 후 입장한 분은 다음 투표부터 참여할 수 있습니다.'});
+          if(skipVote.yes.has(presenceKey(p))||skipVote.no.has(presenceKey(p)))return json(res,409,{error:'이미 투표했습니다.'});
           if(d.choice!=='yes'&&d.choice!=='no')return json(res,400,{error:'찬성 또는 반대를 선택해주세요.'});
-          skipVote[d.choice].add(id);checkSkipVote();
+          skipVote[d.choice].add(presenceKey(p));checkSkipVote();
         }
         else return json(res,400,{error:'Invalid command'});
         return json(res,200,{ok:true,...musicState()});
@@ -2768,7 +2795,7 @@ const server=http.createServer(async(req,res)=>{
         if(owner&&d.pageId!==owner)return json(res,200,{ok:true,ignored:'stale-page'});
         settleBadge(p);clearDuosFor(id);clearMiningPlayer(p);const fa=fishingStats.get(p.badgeIdentity);if(fa?.auto?.playerId===id){fa.auto=null;fa.resumeAuto=null;scheduleSave();}finishSnow(id);players.delete(id);forgetSession(id);voterLeaves(id);
         if(activeSlam?.participants.delete(id))slamUpdate();rockMemberLeaves(id);pauseForEmpty();
-        clients.get(id)?.end();clients.delete(id);broadcast({type:'leave',id,count:players.size});broadcastOnlinePeople();sendTentUpdate();return json(res,200,{ok:true})
+        clients.get(id)?.end();clients.delete(id);broadcast({type:'leave',id,count:onlineCount()});broadcastOnlinePeople();sendTentUpdate();return json(res,200,{ok:true})
       }
       return json(res,404,{error:'Not found'});
     }catch(e){return json(res,400,{error:e.message})}
