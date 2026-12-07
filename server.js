@@ -1463,15 +1463,38 @@ function presenceKey(p){const identity=p.desktopIdentity||p.badgeIdentity;return
 function presenceGroups(){const groups=new Map();for(const p of players.values()){const key=presenceKey(p);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}return groups;}
 // Desktop-only horizontal lane: positions are normalized, independent of the web map.
 const DESKTOP_SPEED=.18,DESKTOP_MOVE_LEASE=1800;let desktopMoveRevision=0;
+// Stable right-to-left spawn slots. Only an account that has never walked in this
+// online session reserves a slot. Web-only visible avatars share the same lane.
+const desktopLanes=new Map(),DESKTOP_SPAWN_SLOTS=16;
 function desktopPosition(m,now=Date.now()){return Math.max(0,Math.min(1,m.x+m.dir*DESKTOP_SPEED*Math.max(0,Math.min(now,m.until)-m.at)/1000))}
-function desktopGroupMotion(group){return group.filter(p=>p.desktopIdentity&&p.desktopMotion).map(p=>p.desktopMotion).sort((a,b)=>b.rev-a.rev)[0]||null;}
-function initialDesktopMotion(p){const now=Date.now(),groups=presenceGroups();const same=desktopGroupMotion(groups.get(presenceKey(p))||[]);if(same)return {x:desktopPosition(same,now),dir:0,at:now,until:now,rev:++desktopMoveRevision};const used=[...groups.values()].map(desktopGroupMotion).filter(Boolean).map(m=>desktopPosition(m,now));const slots=[.5,.38,.62,.26,.74,.14,.86,.04,.96];const x=slots.reduce((best,v)=>Math.min(...used.map(u=>Math.abs(u-v)),1)>Math.min(...used.map(u=>Math.abs(u-best)),1)?v:best,slots[0]);return {x,dir:0,at:now,until:now,rev:++desktopMoveRevision};}
+function desktopSlotPosition(slot){
+ if(slot<DESKTOP_SPAWN_SLOTS)return 1-slot/(DESKTOP_SPAWN_SLOTS-1);
+ // If more than 16 unmoved avatars join, use progressively finer gaps.
+ let offset=slot-DESKTOP_SPAWN_SLOTS,intervals=DESKTOP_SPAWN_SLOTS-1;
+ while(offset>=intervals){offset-=intervals;intervals*=2;}
+ return 1-(offset+.5)/intervals;
+}
+function allocateDesktopLane(key,now=Date.now()){
+ const same=desktopLanes.get(key);if(same)return same;
+ const used=new Set([...desktopLanes.values()].filter(m=>!m.hasMoved).map(m=>m.spawnSlot));
+ let slot=0;while(used.has(slot))slot++;
+ const motion={x:desktopSlotPosition(slot),dir:0,at:now,until:now,rev:++desktopMoveRevision,spawnSlot:slot,hasMoved:false};
+ desktopLanes.set(key,motion);return motion;
+}
+function syncDesktopLanes(groups=presenceGroups()){
+ const visible=new Set([...groups].filter(([,group])=>group.some(p=>p.desktopIdentity||!p.listenerOnly)).map(([key])=>key));
+ for(const key of desktopLanes.keys())if(!visible.has(key))desktopLanes.delete(key);
+ const now=Date.now();for(const key of visible)allocateDesktopLane(key,now);
+ return groups;
+}
+function desktopGroupMotion(group){return group.length?desktopLanes.get(presenceKey(group[0]))||null:null;}
+function initialDesktopMotion(p){syncDesktopLanes();return allocateDesktopLane(presenceKey(p));}
 function broadcastDesktopMotion(p,m){const group=presenceGroups().get(presenceKey(p))||[p],primary=group.find(x=>!x.listenerOnly)||group[0];const msg={type:'desktop-motion',id:primary.id,aliases:group.map(x=>x.id),motion:m,serverNow:Date.now()};for(const [id,res] of clients)if(players.get(id)?.desktopIdentity)try{send(res,msg)}catch{}return msg;}
 const desktopDances=new Set(['idle','auto','headbang','buriburi','groove','dougie','windmill','skanking','airguitar','headspin','freestyle','jump','clap','wave','sit','lie']);
-const onlinePeople=()=>[...presenceGroups().values()].map(group=>{const p=group.find(x=>!x.listenerOnly)||group[0],desktop=group.filter(x=>x.desktopIdentity).sort((a,b)=>(b.desktopDanceAt||0)-(a.desktopDanceAt||0))[0];const original=desktop?desktopAppearance(desktop.desktopIdentity):!p.listenerOnly?{...p}:null;const action=desktop?.desktopDance;return {id:p.id,name:p.name,listenerOnly:!!p.listenerOnly,...(desktop?{desktop:true,desktopMotion:desktopGroupMotion(group)}:{}),...(original?{profile:original}:{}),...(action?{desktopDance:action,desktopBeatAt:desktop.desktopDanceAt,desktopBpm:desktop.headbangBpm||120}:{}),aliases:group.map(x=>x.id)}});
+const onlinePeople=()=>[...syncDesktopLanes().values()].map(group=>{const p=group.find(x=>!x.listenerOnly)||group[0],desktop=group.filter(x=>x.desktopIdentity).sort((a,b)=>(b.desktopDanceAt||0)-(a.desktopDanceAt||0))[0];const original=desktop?desktopAppearance(desktop.desktopIdentity):!p.listenerOnly?{...p}:null;const action=desktop?.desktopDance;return {id:p.id,name:p.name,listenerOnly:!!p.listenerOnly,...(desktop?{desktop:true}:{}),...(original?{desktopMotion:desktopGroupMotion(group)}:{}),...(original?{profile:original}:{}),...(action?{desktopDance:action,desktopBeatAt:desktop.desktopDanceAt,desktopBpm:desktop.headbangBpm||120}:{}),aliases:group.map(x=>x.id)}});
 const onlineCount=()=>presenceGroups().size;
-const broadcastOnlinePeople=()=>broadcast({type:'online-people',people:onlinePeople(),count:onlineCount()});
-const snapshot=(viewerId=null)=>({type:'snapshot',seoulWeather,wishLanterns:wishPublic(),snowObjects:[...snowObjects.values()],tents:allPlacedTents(),announcements:publicNoticeState(),interactions:[...activeDuos.values()].filter(x=>x.endAt>Date.now()),players:[...players.values()].filter(p=>!p.listenerOnly),onlinePeople:onlinePeople(),chatRoomId:players.get(viewerId)?.tentRoomId||null,chat:chatForRoom(players.get(viewerId)?.tentRoomId||null),...musicState(),skipVote:publicSkipVote(),skipVoteCooldownUntil,slam:publicSlam(),slamCooldownUntil,rockPlay:publicRock(),crowdSurf:activeSurfRide&&activeSurfRide.startAt+activeSurfRide.duration>Date.now()?activeSurfRide:null,rockCooldowns:{...rockCooldowns},rockRunningUntil,rhythm:publicRhythmState(),power:publicPowerState(),mole:publicMoleState(),fieldCoins:fieldCoinPublic(),count:onlineCount()});
+const broadcastOnlinePeople=()=>broadcast({type:'online-people',desktopVersion:8,people:onlinePeople(),count:onlineCount()});
+const snapshot=(viewerId=null)=>({type:'snapshot',desktopVersion:8,seoulWeather,wishLanterns:wishPublic(),snowObjects:[...snowObjects.values()],tents:allPlacedTents(),announcements:publicNoticeState(),interactions:[...activeDuos.values()].filter(x=>x.endAt>Date.now()),players:[...players.values()].filter(p=>!p.listenerOnly),onlinePeople:onlinePeople(),chatRoomId:players.get(viewerId)?.tentRoomId||null,chat:chatForRoom(players.get(viewerId)?.tentRoomId||null),...musicState(),skipVote:publicSkipVote(),skipVoteCooldownUntil,slam:publicSlam(),slamCooldownUntil,rockPlay:publicRock(),crowdSurf:activeSurfRide&&activeSurfRide.startAt+activeSurfRide.duration>Date.now()?activeSurfRide:null,rockCooldowns:{...rockCooldowns},rockRunningUntil,rhythm:publicRhythmState(),power:publicPowerState(),mole:publicMoleState(),fieldCoins:fieldCoinPublic(),count:onlineCount()});
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,Number(n)||0));
 const SERVER_X_MIN=20,SERVER_X_MAX=1380,SERVER_Y_MIN=60,SERVER_Y_MAX=1550;
 function autoMiningConnectionGrace(p,id,now){const a=miningStats.get(p.badgeIdentity)?.active;if(!a?.auto||a.playerId!==id)return false;return clients.has(id)||now-(a.disconnectedAt||p.seen)<180000;}
@@ -1828,17 +1851,17 @@ const server=http.createServer(async(req,res)=>{
             existing.seen=Date.now();
             syncPlayerRhythmKing(existing);syncPlayerPowerKing(existing);syncPlayerMoleKing(existing);rotateDartDay();existing.dartKing=isDartKing(existing);syncPlayerFishKing(existing);rotateMineKingDay();syncPlayerMineKing(existing);syncDecoration(existing);setShopAppearance(existing);existing.pet=petPublic(petStats.get(existing.badgeIdentity)?.pet,petStats.get(existing.badgeIdentity),existing.badgeIdentity);
             if(pageId)pageOwners.set(existingId,pageId);
-            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:6}:{}),...snapshot(existingId)});
+            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:8}:{}),...snapshot(existingId)});
           }
           if(existingId)sessionPlayers.delete(sessionKey);
         }
         maybeRotateRhythmDay();
         const id=crypto.randomUUID(),p={id,listenerOnly,badgeSince:Date.now(),badgeTier:'bronze',badgeSeconds:0,name:clean(d.name,18)||'ROCKER',flagText:cleanFlag(d.flagText),flagImage:d.flagImage?storeFlagImage(d.flagImage)||'':'',color:colors.includes(d.color)?d.color:colors[0],...apparel(d),gender:d.gender==='female'?'female':'male',x:clamp(190+Math.random()*880,SERVER_X_MIN,SERVER_X_MAX),y:clamp(390+Math.random()*420,SERVER_Y_MIN,SERVER_Y_MAX),facing:0,action:'idle',pose:'stand',glowColor:'lime',glowEnabled:false,headbangBpm:120,headbangBeatAt:Date.now(),seen:Date.now(),rhythmKing:false,powerKing:false,moleKing:false};
-        if(desktopIdentity)Object.defineProperty(p,'desktopIdentity',{value:desktopIdentity,enumerable:false});Object.defineProperty(p,'badgeIdentity',{value:badgeIdentity,writable:true,enumerable:false});if(badgeIdentity){combatNames.set(badgeIdentity,p.name);scheduleSave();}updateBadge(p);syncPlayerRhythmKing(p);syncPlayerPowerKing(p);syncPlayerMoleKing(p);rotateDartDay();p.dartKing=isDartKing(p);rotateFishKingDay();syncPlayerFishKing(p);rotateMineKingDay();syncPlayerMineKing(p);syncDecoration(p);setShopAppearance(p);p.pet=petPublic(petStats.get(p.badgeIdentity)?.pet,petStats.get(p.badgeIdentity),p.badgeIdentity);if(desktopIdentity)p.desktopMotion=initialDesktopMotion(p);players.set(id,p);
+        if(desktopIdentity)Object.defineProperty(p,'desktopIdentity',{value:desktopIdentity,enumerable:false});Object.defineProperty(p,'badgeIdentity',{value:badgeIdentity,writable:true,enumerable:false});if(badgeIdentity){combatNames.set(badgeIdentity,p.name);scheduleSave();}updateBadge(p);syncPlayerRhythmKing(p);syncPlayerPowerKing(p);syncPlayerMoleKing(p);rotateDartDay();p.dartKing=isDartKing(p);rotateFishKingDay();syncPlayerFishKing(p);rotateMineKingDay();syncPlayerMineKing(p);syncDecoration(p);setShopAppearance(p);p.pet=petPublic(petStats.get(p.badgeIdentity)?.pet,petStats.get(p.badgeIdentity),p.badgeIdentity);players.set(id,p);if(desktopIdentity)p.desktopMotion=initialDesktopMotion(p);
         if(sessionKey){sessionPlayers.set(sessionKey,id);playerSessions.set(id,sessionKey)}
         resumeAutoForPlayer(p,sessionKey);
         if(pageId)pageOwners.set(id,pageId);
-        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:6}:{}),...snapshot(id)});
+        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:8}:{}),...snapshot(id)});
       }
       const id=clean(d.id,80),p=players.get(id);if(!p)return json(res,401,{error:'Session expired. Please rejoin.'});p.seen=Date.now();
       if(url.pathname==='/api/combat-ranking'){if(!p.badgeIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션에서 이용해 주세요.'});const ids=new Set([...questAccounts.keys(),...craftAccounts.keys(),...combatNames.keys()]);for(const person of players.values())if(person.badgeIdentity){ids.add(person.badgeIdentity);combatNames.set(person.badgeIdentity,person.name);}const rows=[...ids].map(identity=>({name:combatNames.get(identity)||recoveryRecords.get(identity)?.profile?.name||'이름 미등록',power:characterCombatPower(identity),level:questLevel(questAccounts.get(identity)?.xp||0)})).sort((a,b)=>b.power-a.power||b.level-a.level||a.name.localeCompare(b.name,'ko-KR')).slice(0,50).map((row,i)=>({...row,rank:i+1}));return json(res,200,{ok:true,rows});}
@@ -2178,7 +2201,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/heartbeat'){return json(res,200,{ok:true})}
       if(url.pathname==='/api/desktop-sync'){
        if(!p.desktopIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'데스크톱 계정 인증 필요'});
-       return json(res,200,{ok:true,desktopVersion:6,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
+       return json(res,200,{ok:true,desktopVersion:8,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
       }
       if(url.pathname==='/api/desktop-move'){
        if(!p.desktopIdentity||!playerSessions.get(id)||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 데스크톱 계정에서만 이동할 수 있어요.'});
@@ -2190,7 +2213,11 @@ const server=http.createServer(async(req,res)=>{
        // A bounded client anchor preserves the exact key-up position despite network latency.
        // Old clients omit x and continue to use the server-integrated position.
        const x=typeof d.x==='number'&&Number.isFinite(d.x)?Math.max(0,Math.min(1,Math.max(predicted-.14,Math.min(predicted+.14,d.x)))):predicted;
-       const motion={x,dir,at:now,until:dir?now+DESKTOP_MOVE_LEASE:now,rev:++desktopMoveRevision};
+       // A real walk (or a changed position from a very quick tap) permanently
+       // releases this session's original spawn slot. Stop alone does not.
+       const hasMoved=prior.hasMoved===true||Math.abs(x-prior.x)>0.0001||(dir<0&&x>0)||(dir>0&&x<1);
+       const motion={x,dir,at:now,until:dir?now+DESKTOP_MOVE_LEASE:now,rev:++desktopMoveRevision,spawnSlot:hasMoved?null:prior.spawnSlot,hasMoved};
+       desktopLanes.set(presenceKey(p),motion);
        // One account has one lane position even with multiple desktop sessions.
        for(const member of group)if(member.desktopIdentity)member.desktopMotion=motion;
        const msg=broadcastDesktopMotion(p,motion);return json(res,200,{ok:true,...msg});
