@@ -1828,7 +1828,7 @@ const server=http.createServer(async(req,res)=>{
             existing.seen=Date.now();
             syncPlayerRhythmKing(existing);syncPlayerPowerKing(existing);syncPlayerMoleKing(existing);rotateDartDay();existing.dartKing=isDartKing(existing);syncPlayerFishKing(existing);rotateMineKingDay();syncPlayerMineKing(existing);syncDecoration(existing);setShopAppearance(existing);existing.pet=petPublic(petStats.get(existing.badgeIdentity)?.pet,petStats.get(existing.badgeIdentity),existing.badgeIdentity);
             if(pageId)pageOwners.set(existingId,pageId);
-            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:5}:{}),...snapshot(existingId)});
+            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:6}:{}),...snapshot(existingId)});
           }
           if(existingId)sessionPlayers.delete(sessionKey);
         }
@@ -1838,7 +1838,7 @@ const server=http.createServer(async(req,res)=>{
         if(sessionKey){sessionPlayers.set(sessionKey,id);playerSessions.set(id,sessionKey)}
         resumeAutoForPlayer(p,sessionKey);
         if(pageId)pageOwners.set(id,pageId);
-        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:5}:{}),...snapshot(id)});
+        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:6}:{}),...snapshot(id)});
       }
       const id=clean(d.id,80),p=players.get(id);if(!p)return json(res,401,{error:'Session expired. Please rejoin.'});p.seen=Date.now();
       if(url.pathname==='/api/combat-ranking'){if(!p.badgeIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션에서 이용해 주세요.'});const ids=new Set([...questAccounts.keys(),...craftAccounts.keys(),...combatNames.keys()]);for(const person of players.values())if(person.badgeIdentity){ids.add(person.badgeIdentity);combatNames.set(person.badgeIdentity,person.name);}const rows=[...ids].map(identity=>({name:combatNames.get(identity)||recoveryRecords.get(identity)?.profile?.name||'이름 미등록',power:characterCombatPower(identity),level:questLevel(questAccounts.get(identity)?.xp||0)})).sort((a,b)=>b.power-a.power||b.level-a.level||a.name.localeCompare(b.name,'ko-KR')).slice(0,50).map((row,i)=>({...row,rank:i+1}));return json(res,200,{ok:true,rows});}
@@ -2178,7 +2178,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/heartbeat'){return json(res,200,{ok:true})}
       if(url.pathname==='/api/desktop-sync'){
        if(!p.desktopIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'데스크톱 계정 인증 필요'});
-       return json(res,200,{ok:true,desktopVersion:5,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
+       return json(res,200,{ok:true,desktopVersion:6,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
       }
       if(url.pathname==='/api/desktop-move'){
        if(!p.desktopIdentity||!playerSessions.get(id)||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 데스크톱 계정에서만 이동할 수 있어요.'});
@@ -2186,7 +2186,10 @@ const server=http.createServer(async(req,res)=>{
        const now=Date.now(),group=presenceGroups().get(presenceKey(p))||[p],prior=desktopGroupMotion(group)||initialDesktopMotion(p);
        // Bound client request rate; the stop command is always accepted.
        if(d.dir!==0&&now-(p.lastDesktopMoveRequest||0)<100)return json(res,429,{error:'이동 요청이 너무 빠릅니다.'});
-       p.lastDesktopMoveRequest=now;const x=desktopPosition(prior,now),dir=d.dir;
+       p.lastDesktopMoveRequest=now;const predicted=desktopPosition(prior,now),dir=d.dir;
+       // A bounded client anchor preserves the exact key-up position despite network latency.
+       // Old clients omit x and continue to use the server-integrated position.
+       const x=typeof d.x==='number'&&Number.isFinite(d.x)?Math.max(0,Math.min(1,Math.max(predicted-.14,Math.min(predicted+.14,d.x)))):predicted;
        const motion={x,dir,at:now,until:dir?now+DESKTOP_MOVE_LEASE:now,rev:++desktopMoveRevision};
        // One account has one lane position even with multiple desktop sessions.
        for(const member of group)if(member.desktopIdentity)member.desktopMotion=motion;
