@@ -1489,12 +1489,29 @@ function syncDesktopLanes(groups=presenceGroups()){
 }
 function desktopGroupMotion(group){return group.length?desktopLanes.get(presenceKey(group[0]))||null:null;}
 function initialDesktopMotion(p){syncDesktopLanes();return allocateDesktopLane(presenceKey(p));}
+// A newly authenticated desktop login starts a fresh lane, even if the web
+// session remains online or the previous desktop vanished before /leave.
+function resetDesktopLoginLane(p){
+ const key=presenceKey(p),retired=[];
+ for(const [id,old] of players){
+  if(id===p.id||old.desktopIdentity!==p.desktopIdentity)continue;
+  players.delete(id);forgetSession(id);
+  const stream=clients.get(id);clients.delete(id);if(stream)stream.end();
+  retired.push(id);
+ }
+ desktopLanes.delete(key);
+ // Allocate other existing accounts first, without changing their positions.
+ const groups=presenceGroups();groups.delete(key);syncDesktopLanes(groups);
+ const motion=allocateDesktopLane(key);p.desktopMotion=motion;
+ for(const id of retired){voterLeaves(id);broadcast({type:'leave',id,count:onlineCount()});}
+ return motion;
+}
 function broadcastDesktopMotion(p,m){const group=presenceGroups().get(presenceKey(p))||[p],primary=group.find(x=>!x.listenerOnly)||group[0];const msg={type:'desktop-motion',id:primary.id,aliases:group.map(x=>x.id),motion:m,serverNow:Date.now()};for(const [id,res] of clients)if(players.get(id)?.desktopIdentity)try{send(res,msg)}catch{}return msg;}
 const desktopDances=new Set(['idle','auto','headbang','buriburi','groove','dougie','windmill','skanking','airguitar','headspin','freestyle','jump','clap','wave','sit','lie']);
 const onlinePeople=()=>[...syncDesktopLanes().values()].map(group=>{const p=group.find(x=>!x.listenerOnly)||group[0],desktop=group.filter(x=>x.desktopIdentity).sort((a,b)=>(b.desktopDanceAt||0)-(a.desktopDanceAt||0))[0];const original=desktop?desktopAppearance(desktop.desktopIdentity):!p.listenerOnly?{...p}:null;const action=desktop?.desktopDance;return {id:p.id,name:p.name,listenerOnly:!!p.listenerOnly,...(desktop?{desktop:true}:{}),...(original?{desktopMotion:desktopGroupMotion(group)}:{}),...(original?{profile:original}:{}),...(action?{desktopDance:action,desktopBeatAt:desktop.desktopDanceAt,desktopBpm:desktop.headbangBpm||120}:{}),aliases:group.map(x=>x.id)}});
 const onlineCount=()=>presenceGroups().size;
-const broadcastOnlinePeople=()=>broadcast({type:'online-people',desktopVersion:8,people:onlinePeople(),count:onlineCount()});
-const snapshot=(viewerId=null)=>({type:'snapshot',desktopVersion:8,seoulWeather,wishLanterns:wishPublic(),snowObjects:[...snowObjects.values()],tents:allPlacedTents(),announcements:publicNoticeState(),interactions:[...activeDuos.values()].filter(x=>x.endAt>Date.now()),players:[...players.values()].filter(p=>!p.listenerOnly),onlinePeople:onlinePeople(),chatRoomId:players.get(viewerId)?.tentRoomId||null,chat:chatForRoom(players.get(viewerId)?.tentRoomId||null),...musicState(),skipVote:publicSkipVote(),skipVoteCooldownUntil,slam:publicSlam(),slamCooldownUntil,rockPlay:publicRock(),crowdSurf:activeSurfRide&&activeSurfRide.startAt+activeSurfRide.duration>Date.now()?activeSurfRide:null,rockCooldowns:{...rockCooldowns},rockRunningUntil,rhythm:publicRhythmState(),power:publicPowerState(),mole:publicMoleState(),fieldCoins:fieldCoinPublic(),count:onlineCount()});
+const broadcastOnlinePeople=()=>broadcast({type:'online-people',desktopVersion:9,people:onlinePeople(),count:onlineCount()});
+const snapshot=(viewerId=null)=>({type:'snapshot',desktopVersion:9,seoulWeather,wishLanterns:wishPublic(),snowObjects:[...snowObjects.values()],tents:allPlacedTents(),announcements:publicNoticeState(),interactions:[...activeDuos.values()].filter(x=>x.endAt>Date.now()),players:[...players.values()].filter(p=>!p.listenerOnly),onlinePeople:onlinePeople(),chatRoomId:players.get(viewerId)?.tentRoomId||null,chat:chatForRoom(players.get(viewerId)?.tentRoomId||null),...musicState(),skipVote:publicSkipVote(),skipVoteCooldownUntil,slam:publicSlam(),slamCooldownUntil,rockPlay:publicRock(),crowdSurf:activeSurfRide&&activeSurfRide.startAt+activeSurfRide.duration>Date.now()?activeSurfRide:null,rockCooldowns:{...rockCooldowns},rockRunningUntil,rhythm:publicRhythmState(),power:publicPowerState(),mole:publicMoleState(),fieldCoins:fieldCoinPublic(),count:onlineCount()});
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,Number(n)||0));
 const SERVER_X_MIN=20,SERVER_X_MAX=1380,SERVER_Y_MIN=60,SERVER_Y_MAX=1550;
 function autoMiningConnectionGrace(p,id,now){const a=miningStats.get(p.badgeIdentity)?.active;if(!a?.auto||a.playerId!==id)return false;return clients.has(id)||now-(a.disconnectedAt||p.seen)<180000;}
@@ -1851,17 +1868,17 @@ const server=http.createServer(async(req,res)=>{
             existing.seen=Date.now();
             syncPlayerRhythmKing(existing);syncPlayerPowerKing(existing);syncPlayerMoleKing(existing);rotateDartDay();existing.dartKing=isDartKing(existing);syncPlayerFishKing(existing);rotateMineKingDay();syncPlayerMineKing(existing);syncDecoration(existing);setShopAppearance(existing);existing.pet=petPublic(petStats.get(existing.badgeIdentity)?.pet,petStats.get(existing.badgeIdentity),existing.badgeIdentity);
             if(pageId)pageOwners.set(existingId,pageId);
-            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:8}:{}),...snapshot(existingId)});
+            return json(res,200,{id:existingId,reused:true,...(desktopIdentity?{desktopProfile,desktopVersion:9}:{}),...snapshot(existingId)});
           }
           if(existingId)sessionPlayers.delete(sessionKey);
         }
         maybeRotateRhythmDay();
         const id=crypto.randomUUID(),p={id,listenerOnly,badgeSince:Date.now(),badgeTier:'bronze',badgeSeconds:0,name:clean(d.name,18)||'ROCKER',flagText:cleanFlag(d.flagText),flagImage:d.flagImage?storeFlagImage(d.flagImage)||'':'',color:colors.includes(d.color)?d.color:colors[0],...apparel(d),gender:d.gender==='female'?'female':'male',x:clamp(190+Math.random()*880,SERVER_X_MIN,SERVER_X_MAX),y:clamp(390+Math.random()*420,SERVER_Y_MIN,SERVER_Y_MAX),facing:0,action:'idle',pose:'stand',glowColor:'lime',glowEnabled:false,headbangBpm:120,headbangBeatAt:Date.now(),seen:Date.now(),rhythmKing:false,powerKing:false,moleKing:false};
-        if(desktopIdentity)Object.defineProperty(p,'desktopIdentity',{value:desktopIdentity,enumerable:false});Object.defineProperty(p,'badgeIdentity',{value:badgeIdentity,writable:true,enumerable:false});if(badgeIdentity){combatNames.set(badgeIdentity,p.name);scheduleSave();}updateBadge(p);syncPlayerRhythmKing(p);syncPlayerPowerKing(p);syncPlayerMoleKing(p);rotateDartDay();p.dartKing=isDartKing(p);rotateFishKingDay();syncPlayerFishKing(p);rotateMineKingDay();syncPlayerMineKing(p);syncDecoration(p);setShopAppearance(p);p.pet=petPublic(petStats.get(p.badgeIdentity)?.pet,petStats.get(p.badgeIdentity),p.badgeIdentity);players.set(id,p);if(desktopIdentity)p.desktopMotion=initialDesktopMotion(p);
+        if(desktopIdentity)Object.defineProperty(p,'desktopIdentity',{value:desktopIdentity,enumerable:false});Object.defineProperty(p,'badgeIdentity',{value:badgeIdentity,writable:true,enumerable:false});if(badgeIdentity){combatNames.set(badgeIdentity,p.name);scheduleSave();}updateBadge(p);syncPlayerRhythmKing(p);syncPlayerPowerKing(p);syncPlayerMoleKing(p);rotateDartDay();p.dartKing=isDartKing(p);rotateFishKingDay();syncPlayerFishKing(p);rotateMineKingDay();syncPlayerMineKing(p);syncDecoration(p);setShopAppearance(p);p.pet=petPublic(petStats.get(p.badgeIdentity)?.pet,petStats.get(p.badgeIdentity),p.badgeIdentity);players.set(id,p);if(desktopIdentity)p.desktopMotion=resetDesktopLoginLane(p);
         if(sessionKey){sessionPlayers.set(sessionKey,id);playerSessions.set(id,sessionKey)}
         resumeAutoForPlayer(p,sessionKey);
         if(pageId)pageOwners.set(id,pageId);
-        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:8}:{}),...snapshot(id)});
+        resumeForFirst();broadcast(listenerOnly?{type:'listener-presence',count:onlineCount()}:{type:'join',player:p,count:onlineCount()});broadcastOnlinePeople();return json(res,200,{id,reused:false,...(desktopIdentity?{desktopProfile,desktopVersion:9}:{}),...snapshot(id)});
       }
       const id=clean(d.id,80),p=players.get(id);if(!p)return json(res,401,{error:'Session expired. Please rejoin.'});p.seen=Date.now();
       if(url.pathname==='/api/combat-ranking'){if(!p.badgeIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 세션에서 이용해 주세요.'});const ids=new Set([...questAccounts.keys(),...craftAccounts.keys(),...combatNames.keys()]);for(const person of players.values())if(person.badgeIdentity){ids.add(person.badgeIdentity);combatNames.set(person.badgeIdentity,person.name);}const rows=[...ids].map(identity=>({name:combatNames.get(identity)||recoveryRecords.get(identity)?.profile?.name||'이름 미등록',power:characterCombatPower(identity),level:questLevel(questAccounts.get(identity)?.xp||0)})).sort((a,b)=>b.power-a.power||b.level-a.level||a.name.localeCompare(b.name,'ko-KR')).slice(0,50).map((row,i)=>({...row,rank:i+1}));return json(res,200,{ok:true,rows});}
@@ -2201,7 +2218,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/heartbeat'){return json(res,200,{ok:true})}
       if(url.pathname==='/api/desktop-sync'){
        if(!p.desktopIdentity||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'데스크톱 계정 인증 필요'});
-       return json(res,200,{ok:true,desktopVersion:8,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
+       return json(res,200,{ok:true,desktopVersion:9,profile:desktopAppearance(p.desktopIdentity),people:onlinePeople(),players:[...players.values()].filter(x=>!x.listenerOnly),catalog:publicMdItems(),serverNow:Date.now()});
       }
       if(url.pathname==='/api/desktop-move'){
        if(!p.desktopIdentity||!playerSessions.get(id)||playerSessions.get(id)!==String(d.sessionKey||''))return json(res,403,{error:'본인 데스크톱 계정에서만 이동할 수 있어요.'});
