@@ -2865,6 +2865,17 @@ const server=http.createServer(async(req,res)=>{
       return json(res,404,{error:'Not found'});
     }catch(e){return json(res,400,{error:e.message})}
   }
+  // Serve the desktop installer as one file from browser-uploadable parts.
+  if(req.method==='GET'&&url.pathname==='/download/shimeji'){
+   const names=Array.from({length:6},(_,i)=>'setup.part'+String(i).padStart(2,'0'));
+   const parts=names.map(name=>path.join(PUBLIC,'shimeji_v0621',name));
+   const sizes=[],missing=[];for(let i=0;i<parts.length;i++){try{const stat=fs.statSync(parts[i]);if(!stat.isFile()||stat.size<=0)missing.push(names[i]);else sizes.push(stat.size)}catch{missing.push(names[i])}}
+   if(missing.length)return json(res,404,{error:'설치 파일이 아직 모두 업로드되지 않았습니다.',missing});
+   const size=sizes.reduce((sum,n)=>sum+n,0);
+   res.writeHead(200,{'Content-Type':'application/vnd.microsoft.portable-executable','Content-Disposition':'attachment; filename="ONEseason-Desktop-Setup-0.6.21.exe"','Content-Length':size,'Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'});
+   let stream=null,index=0,closed=false;res.on('close',()=>{closed=true;stream?.destroy()});
+   const next=()=>{if(closed)return;if(index===parts.length){res.end();return}stream=fs.createReadStream(parts[index++]);stream.on('error',err=>{console.error('Installer download failed:',err.message);res.destroy()});stream.on('end',next);stream.pipe(res,{end:false});};next();return;
+  }
   if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
   let pathname;try{pathname=decodeURIComponent(url.pathname)}catch{return json(res,400,{error:'Invalid path'})}
   const f=path.resolve(PUBLIC,'.'+(pathname==='/'?'/index.html':pathname));if(!f.startsWith(PUBLIC+path.sep))return json(res,403,{error:'Forbidden'});
